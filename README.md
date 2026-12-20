@@ -127,6 +127,32 @@ pytest -v
 - Currently, it only inspects a local filesystem path and extracts Git diffs deterministically.
 - Does not decode binary file diffs as text.
 
+## Phase 5.2A — GitHub App authentication and webhook intake
+
+This segment adds a disabled-by-default webhook endpoint and a read-only GitHub.com REST client. The App uses short-lived RS256 JWTs to exchange for repository-scoped installation tokens. The client requests Metadata, Contents, and Pull requests read permissions and caches tokens in memory until shortly before expiry. It verifies installation access before returning repository or pull request data. PyJWT with its crypto extra supplies JWT signing and the RSA backend. HTTP requests reuse httpx.
+
+### Configuration
+
+Keep the integration disabled during Phase 5.2A. The placeholders are in `backend/.env.example`. Supply credentials at deployment time through a secret manager and a restricted PEM file outside the repository.
+
+| Variable | Meaning |
+| --- | --- |
+| `GITHUB_ENABLED` | Defaults to `false`. |
+| `GITHUB_APP_ID` | Numeric GitHub App ID. |
+| `GITHUB_APP_PRIVATE_KEY_FILE` | Path to the GitHub App's PEM signing key. |
+| `GITHUB_WEBHOOK_SECRET` | Shared secret for validating webhook signatures. |
+| `GITHUB_API_VERSION` | GitHub REST API version. Defaults to `2026-03-10`. |
+| `GITHUB_ALLOWED_REPOSITORY_IDS` | JSON array of positive numeric repository IDs. Defaults to `[]`. Use one explicitly approved public test repository initially. |
+| `GITHUB_WEBHOOK_MAX_BYTES` | Raw request size limit. Defaults to 1 MiB. |
+| `GITHUB_RUNTIME_MODE` | `disabled` is the only supported value. |
+| `GITHUB_PUBLISH_MODE` | `dry_run` is the only supported value. Publication is pending. |
+
+### Intake contract
+
+`POST /api/github/webhooks` checks the raw body against `X-Hub-Signature-256` before parsing JSON, then evaluates pull request and installation events against the configured scope. Verified ignored events receive `204`. Invalid signatures receive `401`, malformed authenticated payloads receive `400`, and oversized bodies receive `413`. Disabled intake receives `404`. Incomplete configuration and events needing durable intake receive a retryable `503` with a machine-readable error code. Installation-wide events can omit repository IDs and require durable reconciliation before they can be acknowledged. GitHub failed deliveries require explicit redelivery or reconciliation.
+
+PostgreSQL persistence, durable replay protection, repository snapshot ingestion, automated review, remote tests, and GitHub publication are pending. Webhook intake makes no outbound GitHub requests and runs no review or tests. Keep the FastAPI application private. A future public reverse proxy should route only the webhook endpoint and enforce its own request-size limit. The local repository and test routes require a trusted interface.
+
 ## Phase 2 — Semantic Repository Understanding
 
 ### Segment 1: Tree-sitter Foundation
