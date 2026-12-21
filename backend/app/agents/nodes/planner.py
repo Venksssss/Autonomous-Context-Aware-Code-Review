@@ -32,21 +32,25 @@ def build_context_summary(state: ReviewWorkflowState) -> Optional[Dict[str, Any]
     if not diff:
         return None
 
-    changed_files = [f.get("path") or f.get("file_path") for f in diff.get("files", diff.get("changed_files", []))]
+    files = diff.get("files", diff.get("changed_files", []))
+    changed_files = [f.get("path") or f.get("file_path") for f in files[:32]]
     summary: Dict[str, Any] = {
         "changed_files": changed_files,
-        "total_additions": diff.get("total_additions", 0),
-        "total_deletions": diff.get("total_deletions", 0),
+        "total_additions": diff.get("total_additions", sum(f.get("additions", 0) for f in files)),
+        "total_deletions": diff.get("total_deletions", sum(f.get("deletions", 0) for f in files)),
+        "files_changed": diff.get("files_changed", len(files)),
     }
     # Include the first meaningful patch text per file (truncated) so the
     # planner has some signal without being swamped by large diffs.
     patches = []
-    for cf in diff.get("files", diff.get("changed_files", []))[:5]:          # cap at 5 files
+    for cf in files[:5]:
         patch = cf.get("patch", "")
         if patch:
             patches.append({"file": cf.get("path") or cf.get("file_path"), "patch": patch[:800]})
     if patches:
         summary["patches"] = patches
+    if "limitations" in diff:
+        summary["coverage_limitations"] = {reason: len(paths) for reason, paths in diff["limitations"].items()}
     return summary
 
 

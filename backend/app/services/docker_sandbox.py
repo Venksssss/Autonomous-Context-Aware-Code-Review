@@ -9,6 +9,7 @@ from typing import Optional, List
 from app.config import settings
 from app.schemas.test_run import TestExecutionRequest, TestExecutionResult, TestStatus
 from app.services.test_executor import PytestSummaryParser
+from app.services.repository_paths import resolve_repository_path, UnsafeRepositoryPath
 
 logger = logging.getLogger(__name__)
 
@@ -31,14 +32,15 @@ class DockerSandboxExecutor:
             raise DockerSandboxError("TEST_TARGET_INVALID")
             
         target = "."
-        if request.test_path:
-            target_path = (repo_path / request.test_path).resolve()
-            if not str(target_path).startswith(str(repo_path)):
-                raise DockerSandboxError("TEST_TARGET_OUTSIDE_REPOSITORY")
-            if not target_path.exists():
-                raise DockerSandboxError("TEST_TARGET_INVALID")
+        if request.test_path is not None:
+            try:
+                resolve_repository_path(repo_path, request.test_path, allow_directory=True)
+            except UnsafeRepositoryPath:
+                raise DockerSandboxError("TEST_TARGET_OUTSIDE_REPOSITORY") from None
+            except (OSError, RuntimeError):
+                raise DockerSandboxError("TEST_TARGET_INVALID") from None
             # Convert to container-relative path
-            target = request.test_path
+            target = "./" + request.test_path
 
         container_name = f"sandbox_{uuid.uuid4().hex[:12]}"
         

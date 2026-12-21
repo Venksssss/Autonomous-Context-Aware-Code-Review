@@ -175,6 +175,7 @@ class SynthesizerService:
         raw_findings: List[Dict[str, Any]],
         runtime_test_result: Optional[Dict[str, Any]] = None,
         verification_results: Optional[List[Dict[str, Any]]] = None,
+        preserve_findings: bool = False,
     ) -> FinalReviewReport:
         """
         Synthesize a FinalReviewReport from specialist findings.
@@ -253,7 +254,7 @@ class SynthesizerService:
 
         # 5. Recompute overall_risk from LLM-consolidated findings
         #    (deduplication may reduce count, but risk only goes down or stays)
-        final_findings = llm_output.findings if llm_output.findings else findings
+        final_findings = findings if preserve_findings else llm_output.findings or findings
         final_risk = compute_overall_risk(final_findings)
         final_metadata = build_analysis_metadata(final_findings)
 

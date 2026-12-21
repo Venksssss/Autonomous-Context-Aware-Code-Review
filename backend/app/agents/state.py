@@ -18,6 +18,9 @@ class ReviewWorkflowState(TypedDict, total=False):
     repository_path: Optional[str]
     base_revision: Optional[str]
     head_revision: Optional[str]
+    runtime_policy: str
+    prepared_graph: Dict[str, Any]
+    prepared_anchors: Dict[str, Any]
 
     # --- Populated by nodes ---
     # Raw diff data (from GitService); stored as a dict, not a Pydantic model,

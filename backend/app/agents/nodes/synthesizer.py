@@ -56,6 +56,7 @@ def synthesizer_node(
             raw_findings=raw_findings,
             runtime_test_result=runtime_test_result,
             verification_results=verification_results,
+            preserve_findings="prepared_anchors" in state,
         )
         logger.info(
             "synthesizer: completed, overall_risk=%s findings=%d",

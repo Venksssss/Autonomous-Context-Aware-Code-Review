@@ -1,10 +1,10 @@
 # Implementation status
 
-- Last updated: 2026-12-21 11:47 IST
-- Branch / HEAD: `main` / `c6d671ba9e692695b95fcdd1f2f657e1ada298f1`
-- Working tree: Phase 5.2B remains uncommitted and unstaged. Eight tracked files are modified. Six new Phase 5.2B implementation/test files and both roadmap/status documents are untracked. Local `origin/main` tracking ref matches HEAD.
-- Current segment: **5.2B.2 — live PostgreSQL and Docker verification**
-- Verdict: **VERIFIED — commit approval pending**
+- Last updated: 2026-12-21 11:52 IST
+- Branch / HEAD: `main` / `e015071e553b6df2e3d59d363cf233e139309ec7`
+- Working tree: The Phase 5.2B commit was verified on `origin/main`. New Phase 5.3A work remains unstaged.
+- Current segment: **5.3A — prepared review boundary and path safety**
+- Verdict: **VERIFIED**
 
 ## Completed changes
 
@@ -35,11 +35,19 @@ The regression run deselected the 23 integration tests that passed in the first 
 
 All three results correspond to the same source fingerprint `B9932D3CF362B8AF4D50BCEF5C8986301C6A638E40D1AC9EAC7BA786C9C96C64`. This is the SHA-256 of sorted `file SHA-256  path` lines for tracked and non-ignored source inputs under `backend` and `docker`, including the untracked Phase 5.2B code, migration, and tests. It matched before the PostgreSQL run, before the sandbox/regression sequence, and after those runs. `pip check`, tracked and untracked whitespace checks, the credential-pattern scan, and the default-flag check passed.
 
-## Approval gate and proposed commit
+## Phase 5.2B synchronization
 
 - All mandatory verification groups passed. The service recreation test verified persisted state from a fresh application instance. A PostgreSQL server restart was not exercised. Live GitHub activation and publication remain out of scope and disabled.
-- Proposed subject: `feat(phase-5): add durable PostgreSQL webhook intake and review jobs`.
-- Proposed implementation scope: `README.md`, `backend/.env.example`, `backend/app/api/routes/github.py`, `backend/app/config.py`, `backend/app/services/github/{database,job_store,migrations,webhook}.py`, `backend/migrations/001_github_review_jobs.sql`, `backend/pytest.ini`, `backend/requirements.txt`, `backend/tests/test_api/test_github_webhooks.py`, and `backend/tests/test_services/{test_github_job_store,test_github_postgres}.py`. Review the roadmap/status documents separately before staging. No commit or push has been made.
+- `e015071` (`feat(phase-5): add durable PostgreSQL webhook intake and review jobs`) contains the 14 approved Phase 5.2B files and both roadmap documents. The staged scope and credential checks passed. A normal push updated `origin/main` from `c6d671b` to `e015071`, and an independent ref check confirmed synchronization.
+
+## Phase 5.3A verification
+
+- The internal `PreparedReviewInput` requires an absolute managed Git root, exact repository and PR identity, pinned base/head/merge-base, file digests, normalized changes, and a disabled runtime policy. `run_prepared()` verifies the Git identity and reads bounded committed blobs. It never passes a worktree path to the graph.
+- Prepared finding coordinates must fall within verified Python text and overlap a changed head line. Evidence excerpts are reconstructed from that text, and the synthesized findings retain the validated originals. The patch parser checks both sides and unchanged gaps against pinned blobs where available. The result exposes the snapshot identity, analyzed-file digests, and coverage limitations.
+- Local finding and targeted test paths now reject escapes, links, special files, and ambiguous Windows spellings. Directory targets remain supported for trusted-local test requests. The prepared runtime node exits before constructing a test service. Structural context reuses one bounded repository graph.
+- Sequential regression on source manifest SHA-256 `0B0F93996C7BA0C505F73871A31369C56716EB1ED3EE1C6AD768D355C74F8D1B` passed all **301 tests** with no failures, skips, or pytest warnings reported. Used `python -m pytest -q -rs --tb=short -p no:cacheprovider` with the roadmap selectors: PostgreSQL **18** (8.45 s), Docker sandbox **5** (7.24 s), and remaining regression **278** (116.98 s). The dedicated PostgreSQL container was stopped after its group and its volume preserved. `pip check` and whitespace checks passed.
+- New coverage includes dirty checkout bytes excluded from prepared review, worktree revision mismatch, forged merge-base/head text, missing and binary patches, rename and deletion coordinates, unverified model paths, malicious Windows path forms, link and directory handling, and both execution backends remaining unreachable.
+- The prepared entry point is internal. Live credentials, an authorized snapshot fetcher, worker execution, remote runtime, and publication were outside this gate.
 
 ## Phase checklist
 
@@ -48,8 +56,9 @@ All three results correspond to the same source fingerprint `B9932D3CF362B8AF4D5
 | 1–4 | Existing baseline | Previously reviewed | Historical baseline | Committed |
 | 5.1 | Architecture audit and design | Complete | Not applicable | Design checkpoint |
 | 5.2A | Complete | Complete | Passed its accepted gate | `c6d671b` |
-| 5.2B | Implemented | Source audit complete | Verified on the final source revision. 280 passed across the three gates. | Pending explicit approval |
-| 5.3–5.5 | Not started | Pending | Pending | Pending |
+| 5.2B | Implemented | Source audit complete | Verified on the final source revision. 280 passed across the three gates. | `e015071`, pushed |
+| 5.3A | Implemented | Source and path-boundary audit complete | 301 passed in sequential verification | Authorized |
+| 5.3B–5.5 | Not started | Pending | Pending | Pending |
 | 6–10 | Not started | Pending | Pending | Pending |
 
-**Next action:** Obtain approval to stage and commit the verified Phase 5.2B checkpoint. Once that approval gate is cleared, resume Phase 5.3A in roadmap order. Any push requires separate authorization.
+**Next action:** Commit and push the verified Phase 5.3A scope, then start Phase 5.3B. Routine commits and normal pushes for verified roadmap phases are authorized. Live publication, remote execution enablement, destructive operations, security policy changes, and paid infrastructure remain outside that authorization.

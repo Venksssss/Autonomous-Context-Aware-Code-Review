@@ -58,24 +58,24 @@ class RepositoryAnalyzerService:
         if not repo_path.exists() or not repo_path.is_dir():
             raise CodeParserError("INVALID_REPOSITORY", "The specified repository path is invalid.")
 
-        file_paths = RepositoryAnalyzerService.discover_python_files(repo_path)
-        
-        files_analyzed = []
-        all_symbols: List[ResolvedSymbol] = []
-        all_relationships: List[Relationship] = []
-        unresolved_refs: List[UnresolvedReference] = []
-        
         file_analyses: Dict[str, FileAnalysis] = {}
-        
-        # 1. Parse and Analyze all files
-        for rel_path in file_paths:
+        for rel_path in RepositoryAnalyzerService.discover_python_files(repo_path):
             file_str = rel_path.as_posix()
             try:
                 analysis = CodeAnalyzerService.analyze_file(str(repo_path), file_str)
                 file_analyses[file_str] = analysis
-                files_analyzed.append(file_str)
             except Exception:
                 continue
+        return RepositoryAnalyzerService._build_graph(repository_path, file_analyses)
+
+    @staticmethod
+    def _build_graph(repository_path: str, file_analyses: dict[str, FileAnalysis]) -> RepositoryGraph:
+        # Path composition here is lexical; graph construction does not read files.
+        repo_path = Path(repository_path)
+        files_analyzed = list(file_analyses)
+        all_symbols: List[ResolvedSymbol] = []
+        all_relationships: List[Relationship] = []
+        unresolved_refs: List[UnresolvedReference] = []
                 
         # 2. Build Symbol Index
         # mapping: module -> name -> ResolvedSymbol
@@ -320,11 +320,19 @@ class RepositoryAnalyzerService:
         """
         Returns contextual information for a given symbol (qualified name) by traversing the graph.
         """
-        graph = RepositoryAnalyzerService.analyze_repository(repository_path)
+        return RepositoryAnalyzerService.symbol_context_from_graph(
+            RepositoryAnalyzerService.analyze_repository(repository_path), symbol,
+        )
+
+    @staticmethod
+    def symbol_context_from_graph(
+        graph: RepositoryGraph, symbol: str, *, file_path: str | None = None,
+    ) -> SymbolContext:
+        repository_path = graph.repository_path
         
         definition = None
         for sym in graph.symbols:
-            if sym.qualified_name == symbol:
+            if sym.qualified_name == symbol and (file_path is None or sym.file_path == file_path):
                 definition = ContextDefinition(
                     file=sym.file_path,
                     start_line=sym.start_line,
@@ -343,14 +351,16 @@ class RepositoryAnalyzerService:
         # We need to map file imports to see what the symbol imports and who imports it
         for rel in graph.relationships:
             if rel.relationship_type == "calls":
-                if rel.source_symbol == symbol and rel.target_symbol and rel.resolution_status == "resolved":
+                if (rel.source_symbol == symbol and rel.source_file == definition.file
+                        and rel.target_symbol and rel.resolution_status == "resolved"):
                     if len(calls) < RepositoryAnalyzerService.MAX_CALLS:
                         calls.append(ContextCall(
                             symbol=rel.target_symbol,
                             file=rel.target_file,
                             line=rel.source_line
                         ))
-                elif rel.target_symbol == symbol and rel.resolution_status == "resolved":
+                elif (rel.target_symbol == symbol and rel.target_file == definition.file
+                      and rel.resolution_status == "resolved"):
                     if len(called_by) < RepositoryAnalyzerService.MAX_CALLED_BY:
                         called_by.append(ContextCall(
                             symbol=rel.source_symbol or "",
@@ -367,7 +377,7 @@ class RepositoryAnalyzerService:
                             file=rel.source_file,
                             line=rel.source_line
                         ))
-                if rel.target_symbol == symbol or (rel.target_file == definition.file and not rel.target_symbol):
+                if rel.target_file == definition.file and rel.target_symbol in (None, symbol):
                     if len(imported_by) < RepositoryAnalyzerService.MAX_IMPORTED_BY:
                         mod = RepositoryAnalyzerService._file_to_module(Path(repository_path), Path(repository_path) / (rel.target_file or ""))
                         imported_by.append(ContextImport(

@@ -9,6 +9,8 @@ def test_execution_node(state: ReviewWorkflowState) -> Dict[str, Any]:
     Executes tests against the repository and stores the runtime result in state.
     Uses Docker execution by default if enabled, otherwise falls back to local.
     """
+    if state.get("runtime_policy") == "disabled":
+        return {}
     repo_path = state.get("repository_path")
     if not repo_path:
         return {}

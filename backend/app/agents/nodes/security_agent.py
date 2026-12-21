@@ -1,11 +1,12 @@
 import logging
-import os
+from pathlib import Path
 from typing import Optional
 from app.agents.state import ReviewWorkflowState
 from app.services.llm.interface import LLMProvider
 from app.services.review_agents.security_reviewer import SecurityReviewerService
 from app.schemas.agent_findings import Finding
 from app.agents.nodes.planner import build_context_summary
+from app.services.repository_paths import UnsafeRepositoryPath, repository_relative_path, resolve_repository_path
 
 logger = logging.getLogger(__name__)
 
@@ -13,26 +14,30 @@ def validate_finding(finding: Finding, state: ReviewWorkflowState) -> bool:
     """
     Validates finding evidence. Ensure the LLM didn't hallucinate arbitrary file paths.
     """
-    repo_path = state.get("repository_path")
-    if not repo_path:
-        return True # Can't validate purely synthetic paths
-        
-    full_path = os.path.join(repo_path, finding.file_path)
-    if not os.path.exists(full_path):
-        logger.warning(f"Validation failed: file {finding.file_path} does not exist.")
-        return False
-        
-    if finding.start_line is not None and finding.end_line is not None:
-        try:
-            with open(full_path, "r", encoding="utf-8") as f:
-                num_lines = sum(1 for _ in f)
-            if not (1 <= finding.start_line <= finding.end_line <= num_lines):
-                logger.warning(f"Validation failed: line numbers out of bounds in {finding.file_path}.")
-                return False
-        except Exception:
+    try:
+        file_path = repository_relative_path(finding.file_path)
+        start, end = finding.start_line, finding.end_line
+        if (start is None) != (end is None) or (start is not None and not 1 <= start <= end):
             return False
-            
-    return True
+        if "prepared_anchors" in state:
+            source = state["prepared_anchors"].get(file_path)
+            if source is None or start is None or end - start >= 20:
+                return False
+            lines = source["lines"]
+            if end > len(lines) or not any(start <= line <= end for line in source["changed"]):
+                return False
+            finding.evidence = [line[:240] for line in lines[start - 1:end]]
+            return True
+        repo_path = state.get("repository_path")
+        if not repo_path:
+            return True
+        target = resolve_repository_path(Path(repo_path), file_path)
+        if end is None:
+            return True
+        with target.open(encoding="utf-8") as stream:
+            return any(line_number == end for line_number, _ in enumerate(stream, 1))
+    except (OSError, RuntimeError, UnicodeError, UnsafeRepositoryPath):
+        return False
 
 def security_agent_node(state: ReviewWorkflowState, provider: Optional[LLMProvider] = None) -> ReviewWorkflowState:
     """

@@ -1,8 +1,9 @@
 from typing import List, Literal, Optional, Dict, Any
-from pydantic import BaseModel
+from pydantic import BaseModel, model_serializer
 from app.schemas.review_planner import ReviewPlan
 from app.schemas.agent_findings import Finding
 from app.schemas.final_review import FinalReviewReport
+from app.schemas.prepared_review import PreparedCoverage
 
 
 class ReviewWorkflowRequest(BaseModel):
@@ -37,3 +38,11 @@ class ReviewWorkflowResult(BaseModel):
     verification_results: List[VerificationResult] = []
     final_review: Optional[FinalReviewReport] = None
     errors: List[str] = []
+    prepared_coverage: PreparedCoverage | None = None
+
+    @model_serializer(mode="wrap")
+    def omit_unused_prepared_coverage(self, serialize):
+        result = serialize(self)
+        if self.prepared_coverage is None:
+            result.pop("prepared_coverage", None)
+        return result

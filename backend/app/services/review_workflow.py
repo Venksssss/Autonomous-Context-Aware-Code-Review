@@ -9,6 +9,8 @@ from app.schemas.review_planner import ReviewPlan
 from app.schemas.review_workflow import ReviewWorkflowResult
 from app.schemas.final_review import FinalReviewReport
 from app.services.llm.interface import LLMProvider
+from app.schemas.prepared_review import PreparedReviewInput
+from app.services.prepared_review import PreparedReviewError, prepare_static_state
 
 logger = logging.getLogger(__name__)
 
@@ -40,7 +42,7 @@ class ReviewWorkflowService:
                 )
                 logger.info(
                     "workflow: diff retrieved — %d file(s) changed",
-                    diff_data.get("total_files_changed", 0),
+                    diff_data.get("files_changed", 0),
                 )
             except Exception as exc:
                 logger.warning("workflow: could not retrieve diff: %s", exc)
@@ -63,7 +65,19 @@ class ReviewWorkflowService:
             "errors": [],
         }
 
-        # 3. Build and run graph
+        return self._run_graph(initial_state)
+
+    def run_prepared(self, review: PreparedReviewInput) -> ReviewWorkflowResult:
+        """Review verified, committed data without passing a worktree to the graph."""
+        try:
+            state, coverage = prepare_static_state(review)
+        except (OSError, ValueError, RuntimeError) as exc:
+            message = str(exc) if isinstance(exc, PreparedReviewError) else "Prepared snapshot validation failed"
+            return ReviewWorkflowResult(status="failed", errors=[message])
+        result = self._run_graph(state)
+        return result.model_copy(update={"prepared_coverage": coverage})
+
+    def _run_graph(self, initial_state: ReviewWorkflowState) -> ReviewWorkflowResult:
         try:
             graph = build_review_graph(provider=self._provider)
             logger.info("workflow: invoking LangGraph")
@@ -135,7 +149,7 @@ class ReviewWorkflowService:
         if errors:
             status = "completed_with_errors" if plan else "failed"
         else:
-            if plan and repository_path:
+            if plan and (initial_state.get("repository_path") or "prepared_graph" in initial_state):
                 status = "completed"
             elif plan:
                 status = "planned"

@@ -3,6 +3,7 @@ import re
 from typing import Dict, Any, List, Optional
 from app.agents.state import ReviewWorkflowState
 from app.services.repository_analyzer import RepositoryAnalyzerService
+from app.schemas.repository_analyzer import RepositoryGraph
 
 logger = logging.getLogger(__name__)
 
@@ -46,44 +47,48 @@ def context_agent_node(state: ReviewWorkflowState) -> ReviewWorkflowState:
     repo_path = state.get("repository_path")
     diff = state.get("diff")
     
-    if not repo_path or not diff:
+    prepared_graph = state.get("prepared_graph")
+    if (not repo_path and prepared_graph is None) or not diff:
         logger.info("context_agent: no repo path or diff, returning early")
         return {"context": None, "errors": []}
         
     try:
         # 1. Analyze repository deterministically
-        repo_analysis = RepositoryAnalyzerService.analyze_repository(repo_path)
+        if prepared_graph is None:
+            repo_analysis = RepositoryAnalyzerService.analyze_repository(repo_path)
+        else:
+            repo_analysis = RepositoryGraph.model_validate(prepared_graph)
         
         # 2. Map diff to changed Python symbols
         changed_symbols = set()
+        symbols_by_file = {}
+        for symbol in repo_analysis.symbols:
+            key = symbol.file_path.replace("\\", "/")
+            symbols_by_file.setdefault(key, []).append(symbol)
         changed_file_paths = []
         
         files = diff.get("files", diff.get("changed_files", []))
         
         for f in files:
             path = f.get("path") or f.get("file_path")
-            if not path or not path.endswith(".py"):
+            if not path or not path.lower().endswith(".py"):
                 continue
                 
             # Normalize path for lookup
             norm_path = path.replace("\\", "/")
             changed_file_paths.append(norm_path)
             
-            changed_lines = _get_changed_lines(f.get("patch", ""))
+            changed_lines = f.get("changed_head_lines")
+            if changed_lines is None:
+                changed_lines = _get_changed_lines(f.get("patch", ""))
             if not changed_lines:
                 continue
                 
-            # Look up symbols in this file
-            file_symbols = []
-            for sym in repo_analysis.symbols:
-                if sym.file_path.replace("\\", "/") == norm_path:
-                    file_symbols.append(sym)
-                    
-            for sym in file_symbols:
+            for sym in symbols_by_file.get(norm_path, []):
                 # Does this symbol overlap any changed lines?
                 # Include a small buffer if needed, but strict is fine for now
                 if any(sym.start_line <= line <= sym.end_line for line in changed_lines):
-                    changed_symbols.add(sym.qualified_name)
+                    changed_symbols.add((sym.qualified_name, sym.file_path))
                     
         # 3. Retrieve structural context
         symbols_context = []
@@ -92,8 +97,8 @@ def context_agent_node(state: ReviewWorkflowState) -> ReviewWorkflowState:
         MAX_SYMBOLS = 10
         sorted_changed_symbols = sorted(list(changed_symbols))
         
-        for sym_name in sorted_changed_symbols[:MAX_SYMBOLS]:
-            ctx = RepositoryAnalyzerService.get_symbol_context(repo_path, sym_name)
+        for sym_name, file_path in sorted_changed_symbols[:MAX_SYMBOLS]:
+            ctx = RepositoryAnalyzerService.symbol_context_from_graph(repo_analysis, sym_name, file_path=file_path)
             if ctx:
                 symbols_context.append(ctx)
                 
@@ -113,10 +118,10 @@ def context_agent_node(state: ReviewWorkflowState) -> ReviewWorkflowState:
         related_files = sorted(list(related_files_set - set(changed_file_paths)))
                 
         context_output = {
-            "changed_files": changed_file_paths,
-            "changed_symbols": sorted_changed_symbols,
+            "changed_files": changed_file_paths[:128],
+            "changed_symbols": sorted({symbol for symbol, _ in sorted_changed_symbols[:MAX_SYMBOLS]}),
             "symbols_context": [c.model_dump() for c in symbols_context],
-            "related_files": related_files
+            "related_files": related_files[:40]
         }
         
         logger.info(f"context_agent: completed with {len(sorted_changed_symbols)} changed symbols")

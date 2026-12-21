@@ -29,7 +29,7 @@ from app.schemas.code_parser import (
     Symbol,
     SymbolType,
 )
-from app.services.code_parser import CodeParserError, _count_error_nodes, CodeParserService
+from app.services.code_parser import CodeParserError, _count_error_nodes, _get_parser, CodeParserService
 
 
 # ---------------------------------------------------------------------------
@@ -296,6 +296,15 @@ class CodeAnalyzerService:
                 error_count=0,
             )
 
+        return CodeAnalyzerService._analyze_tree(file_path, content, root_node, language_name)
+
+    @staticmethod
+    def analyze_python_source(file_path: str, content: bytes) -> FileAnalysis:
+        tree = _get_parser("python").parse(content)
+        return CodeAnalyzerService._analyze_tree(file_path, content, tree.root_node, "python")
+
+    @staticmethod
+    def _analyze_tree(file_path: str, content: bytes, root_node, language_name: str) -> FileAnalysis:
         error_count = _count_error_nodes(root_node)
         has_errors = error_count > 0 or root_node.has_error
 

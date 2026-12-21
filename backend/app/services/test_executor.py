@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 from typing import Optional, Tuple
 from app.schemas.test_run import TestExecutionRequest, TestExecutionResult, TestStatus
+from app.services.repository_paths import resolve_repository_path, UnsafeRepositoryPath
 
 class TestExecutionError(Exception):
     __test__ = False
@@ -96,18 +97,19 @@ class TestExecutorService:
             raise TestExecutionError("TEST_TARGET_INVALID")
             
         # Path validation
-        if request.test_path:
-            target_path = (repo_path / request.test_path).resolve()
-            if not str(target_path).startswith(str(repo_path)):
-                raise TestExecutionError("TEST_TARGET_OUTSIDE_REPOSITORY")
-            if not target_path.exists():
-                raise TestExecutionError("TEST_TARGET_INVALID")
+        if request.test_path is not None:
+            try:
+                target_path = resolve_repository_path(repo_path, request.test_path, allow_directory=True)
+            except UnsafeRepositoryPath:
+                raise TestExecutionError("TEST_TARGET_OUTSIDE_REPOSITORY") from None
+            except (OSError, RuntimeError):
+                raise TestExecutionError("TEST_TARGET_INVALID") from None
             target = str(target_path)
         else:
             target = str(repo_path)
             
         cmd = [sys.executable, "-m", "pytest"]
-        if request.test_path:
+        if request.test_path is not None:
             cmd.append(target)
             
         start_time = time.time()

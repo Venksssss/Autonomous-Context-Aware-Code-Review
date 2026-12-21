@@ -167,6 +167,12 @@ Use PostgreSQL 17 or later. Keep `GITHUB_ENABLED=false`, `GITHUB_RUNTIME_MODE=di
 
 For real PostgreSQL verification, pass `TEST_DATABASE_URL` only to the test process and run `python -m pytest -m postgres -rs`. The suite requires the dedicated `agentic_code_review_test` database at `127.0.0.1:55432`. Use a dedicated non-superuser test role that can create and drop its own isolated test schemas in that database. The tests skip when `TEST_DATABASE_URL` is unset and fail when a supplied database cannot be verified. Never use a production or development database for this suite.
 
+## Phase 5.3A — Prepared static reviews
+
+The internal `ReviewWorkflowService.run_prepared()` entry point accepts a managed Git worktree, pinned installation/repository/PR and commit identities, a manifest of file digests, and normalized changes. It verifies the worktree HEAD and merge base, and reads committed blobs for manifest files. Dirty working-tree bytes, files outside the manifest, and model-selected paths are never read as prepared evidence.
+
+The existing graph runs with runtime policy `disabled`. Only verified Python head-side changes can anchor findings. Source excerpts come from the verified blobs. The prepared result carries its snapshot, analyzed-file digests, and coverage limitations. Missing patches, unsupported languages, binary files, and deleted files can appear in coverage without creating inline finding coordinates. Existing trusted-local HTTP routes still use the local review entry point. GitHub snapshot acquisition, background workers, publication, and remote execution remain separate phases.
+
 ## Phase 2 — Semantic Repository Understanding
 
 ### Segment 1: Tree-sitter Foundation
