@@ -36,6 +36,10 @@ class Settings(BaseSettings):
     github_webhook_max_bytes: int = Field(default=1_048_576, ge=1, le=25 * 1024 * 1024)
     github_runtime_mode: Literal["disabled"] = "disabled"
     github_publish_mode: Literal["dry_run"] = "dry_run"
+    database_url: Optional[SecretStr] = None
+    github_review_policy_version: int = Field(default=1, ge=1, le=2**31 - 1)
+    github_delivery_replay_days: int = Field(default=30, ge=1, le=365)
+    github_job_max_attempts: int = Field(default=5, ge=1, le=20)
 
     @field_validator("github_app_id", mode="before")
     @classmethod

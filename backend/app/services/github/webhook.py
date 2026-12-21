@@ -5,6 +5,7 @@ from pydantic import TypeAdapter
 
 from app.config import Settings
 from app.schemas.github import InstallationEvent, InstallationRepositoriesEvent, PullRequestEvent
+from app.services.github.job_store import IntakeEvent
 
 
 _JSON_OBJECT = TypeAdapter(dict)
@@ -24,7 +25,7 @@ def verify_signature(body: bytes, signature: str, secret: str) -> bool:
     return hmac.compare_digest(expected, signature)
 
 
-def is_eligible_event(event_type: str, body: bytes, settings: Settings) -> bool:
+def classify_event(event_type: str, body: bytes, settings: Settings) -> IntakeEvent | None:
     # All authenticated requests must contain a JSON object, even if ignored.
     payload = _JSON_OBJECT.validate_json(body)
     if (
@@ -38,31 +39,46 @@ def is_eligible_event(event_type: str, body: bytes, settings: Settings) -> bool:
     if event_type == "pull_request":
         event = PullRequestEvent.model_validate(payload)
         if event.repository.id not in allowed or event.repository.private:
-            return False
+            return None
         if event.action in {"closed", "converted_to_draft"}:
-            return True
-        return (
+            kind = "reconcile"
+        elif (
             event.action in {"opened", "reopened", "synchronize", "ready_for_review", "edited"}
             and event.pull_request.state == "open"
             and not event.pull_request.draft
             and event.pull_request.head.repo is not None
             and not event.pull_request.head.repo.private
+        ):
+            kind = "review"
+        else:
+            return None
+        return IntakeEvent(
+            event_type, event.action, event.installation.id, kind,
+            repository_id=event.repository.id, pull_number=event.number,
+            base_sha=event.pull_request.base.sha.lower(), head_sha=event.pull_request.head.sha.lower(),
         )
     if event_type == "installation_repositories":
         change = InstallationRepositoriesEvent.model_validate(payload)
         changed_ids = {repo.id for repo in change.repositories_added + change.repositories_removed}
-        return (
+        scoped_ids = tuple(sorted(allowed & changed_ids))
+        if (
             change.installation.app_id == settings.github_app_id
             and change.action in {"added", "removed"}
-            and bool(allowed & changed_ids)
-        )
+            and scoped_ids
+        ):
+            return IntakeEvent(event_type, change.action, change.installation.id, "reconcile", repository_ids=scoped_ids)
+        return None
     if event_type == "installation":
         lifecycle = InstallationEvent.model_validate(payload)
         if lifecycle.installation.app_id != settings.github_app_id:
-            return False
+            return None
         if lifecycle.action not in {"created", "deleted", "suspend", "unsuspend", "new_permissions_accepted"}:
-            return False
+            return None
         # Installation-wide events may omit the repository list. Their scope
         # cannot be determined locally until an installation registry exists.
-        return not lifecycle.repositories or bool(allowed & {repo.id for repo in lifecycle.repositories})
-    return False
+        scoped_ids = tuple(sorted(allowed & {repo.id for repo in lifecycle.repositories or []}))
+        if not lifecycle.repositories or scoped_ids:
+            return IntakeEvent(
+                event_type, lifecycle.action, lifecycle.installation.id, "reconcile", repository_ids=scoped_ids,
+            )
+    return None

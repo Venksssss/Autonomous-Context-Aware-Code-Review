@@ -2,7 +2,9 @@ import asyncio
 import hmac
 import json
 import secrets
+from hashlib import sha256
 from unittest.mock import Mock
+from uuid import UUID
 
 import pytest
 from cryptography.hazmat.primitives import serialization
@@ -13,12 +15,15 @@ from app.api.routes import github
 from app.config import Settings
 from app.main import app
 from app.services.github.http import GitHubHTTP
+from app.services.github.database import DatabaseUnavailable
+from app.services.github.job_store import DeliveryConflict, GitHubJobStore, IntakeResult
 from app.services.review_workflow import ReviewWorkflowService
 from app.services.test_service import TestService as RuntimeTestService
 
 
 URL = "/api/github/webhooks"
 REPO = {"id": 21, "full_name": "example/project", "private": False}
+DELIVERY_ID = "35c98919-dc5c-4c24-b1ee-fe7555a0c2d9"
 
 
 @pytest.fixture
@@ -41,6 +46,7 @@ def app_key(tmp_path_factory):
 def configured(monkeypatch, app_key):
     config = Settings(
         _env_file=None, github_enabled=True, github_app_id=9,
+        database_url=None,
         github_app_private_key_file=app_key,
         github_allowed_repository_ids={21},
         github_webhook_secret=secrets.token_hex(32),
@@ -53,6 +59,7 @@ def headers(body, config, event="pull_request"):
     secret = config.github_webhook_secret.get_secret_value().encode()
     return {
         "X-GitHub-Event": event,
+        "X-GitHub-Delivery": DELIVERY_ID,
         "X-Hub-Signature-256": "sha256=" + hmac.digest(secret, body, "sha256").hex(),
     }
 
@@ -213,3 +220,84 @@ def test_invalid_app_key_fails_closed_without_disclosing_contents(client, config
     assert response.json()["error"]["code"] == "github_configuration_unavailable"
     assert marker not in response.text
     assert configured.github_webhook_secret.get_secret_value() not in repr(configured)
+
+
+@pytest.fixture
+def persisted(configured, monkeypatch):
+    from pydantic import SecretStr
+
+    configured.database_url = SecretStr(secrets.token_hex(32))
+    persist = Mock(spec=GitHubJobStore.record_delivery, return_value=IntakeResult.ACCEPTED)
+    monkeypatch.setattr(GitHubJobStore, "record_delivery", persist)
+    return persist
+
+
+def test_authenticated_intake_persists_only_normalized_metadata(client, configured, persisted, monkeypatch):
+    forbidden = Mock(side_effect=AssertionError("Unexpected execution during intake"))
+    monkeypatch.setattr(GitHubHTTP, "request", forbidden)
+    monkeypatch.setattr(ReviewWorkflowService, "run", forbidden)
+    monkeypatch.setattr(RuntimeTestService, "execute_tests", forbidden)
+    payload = pull_payload()
+    payload["pull_request"]["body"] = secrets.token_hex(32)
+    payload["pull_request"]["head"]["sha"] = "B" * 40
+    assert post_event(client, configured, payload).status_code == 202
+    args, options = persisted.call_args
+    assert args[:3] == (9, UUID(DELIVERY_ID), sha256(json.dumps(payload).encode()).digest())
+    event = args[3]
+    assert (event.kind, event.installation_id, event.repository_id, event.pull_number) == ("review", 7, 21, 2)
+    assert (event.base_sha, event.head_sha) == ("a" * 40, "b" * 40)
+    assert payload["pull_request"]["body"] not in repr(persisted.call_args)
+    assert options == {"policy_version": 1, "replay_days": 30, "max_attempts": 5}
+    forbidden.assert_not_called()
+
+
+@pytest.mark.parametrize(("outcome", "status"), [
+    (IntakeResult.DUPLICATE, 204),
+    (DeliveryConflict("untrusted database detail"), 409),
+    (DatabaseUnavailable("untrusted database detail"), 503),
+])
+def test_intake_storage_outcomes(client, configured, persisted, outcome, status):
+    if isinstance(outcome, Exception):
+        persisted.side_effect = outcome
+    else:
+        persisted.return_value = outcome
+    response = post_event(client, configured, pull_payload())
+    assert response.status_code == status
+    assert "untrusted database detail" not in response.text
+    assert ("Retry-After" in response.headers) == (status == 503)
+
+
+@pytest.mark.parametrize("values", [[], ["bad"], [str(UUID(int=0))], [DELIVERY_ID, DELIVERY_ID]])
+def test_malformed_delivery_identity_never_reaches_database(client, configured, persisted, values):
+    body = json.dumps(pull_payload()).encode()
+    signed = headers(body, configured)
+    del signed["X-GitHub-Delivery"]
+    request_headers = [*signed.items(), *(("X-GitHub-Delivery", value) for value in values)]
+    response = client.post(URL, content=body, headers=request_headers)
+    assert response.status_code == 400
+    persisted.assert_not_called()
+
+
+def test_ignored_and_unauthenticated_requests_do_not_use_storage(client, configured, persisted):
+    assert post_event(client, configured, {"ref": "refs/heads/main"}, "push").status_code == 204
+    assert client.post(URL, json=pull_payload()).status_code == 401
+    persisted.assert_not_called()
+
+
+def test_lifecycle_deliveries_queue_reconciliation(client, configured, persisted):
+    payload = pull_payload()
+    payload["action"] = "closed"
+    payload["pull_request"]["state"] = "closed"
+    assert post_event(client, configured, payload).status_code == 202
+    event = persisted.call_args.args[3]
+    assert (event.kind, event.repository_id, event.pull_number) == ("reconcile", 21, 2)
+
+    removed = {"action": "removed", "installation": {"id": 7, "app_id": 9},
+               "repositories_added": [], "repositories_removed": [{"id": 21}, {"id": 22}]}
+    assert post_event(client, configured, removed, "installation_repositories").status_code == 202
+    assert persisted.call_args.args[3].repository_ids == (21,)
+
+    suspended = {"action": "suspend", "installation": {"id": 7, "app_id": 9}}
+    assert post_event(client, configured, suspended, "installation").status_code == 202
+    event = persisted.call_args.args[3]
+    assert event.kind == "reconcile" and event.repository_id is None and event.repository_ids == ()

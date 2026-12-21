@@ -153,6 +153,20 @@ Keep the integration disabled during Phase 5.2A. The placeholders are in `backen
 
 PostgreSQL persistence, durable replay protection, repository snapshot ingestion, automated review, remote tests, and GitHub publication are pending. Webhook intake makes no outbound GitHub requests and runs no review or tests. Keep the FastAPI application private. A future public reverse proxy should route only the webhook endpoint and enforce its own request-size limit. The local repository and test routes require a trusted interface.
 
+## Phase 5.2B — PostgreSQL intake and job bookkeeping
+
+Phase 5.2A above describes the original intake contract. Phase 5.2B accepts an eligible authenticated delivery with `202` only after its delivery record, replay marker, and job commit in one PostgreSQL transaction. Verified ignored events and committed duplicates return `204`. An eligible event needs one canonical `X-GitHub-Delivery` UUID. Reusing a delivery ID for different signed bytes or changing the event type of a retained digest returns `409`. Missing database configuration, missing schema, and database or commit failures return a retryable `503`.
+
+Durable state contains delivery IDs, SHA-256 body digests, and validated job metadata. It excludes raw webhook payloads, credential material, and PR text. Delivery ID uniqueness is scoped to the App. Replay markers use a database-clock window of `GITHUB_DELIVERY_REPLAY_DAYS` (default 30). Retained delivery receipts continue to reject the same authenticated bytes under a different delivery ID after a marker expires or is removed. Delivery IDs remain unique for as long as their rows are retained. An eligible public PR creates at most one review job per installation, repository, PR, base SHA, head SHA, and `GITHUB_REVIEW_POLICY_VERSION` (default 1). A cancelled snapshot can be enqueued by a later distinct delivery. Automated metadata pruning and GitHub redelivery polling are pending. Retention must preserve receipts needed by active jobs.
+
+Jobs use PostgreSQL row locks, one running review per PR, database-clock leases, and monotonically increasing fencing values. Expired leases can be reclaimed subject to `GITHUB_JOB_MAX_ATTEMPTS` (default 5). Heartbeats, retries, and completion require the current unexpired lease. Close, draft, repository removal, and installation lifecycle events enqueue reconciliation work. A future consumer must recheck live GitHub state before it requests cancellation of specific jobs. Scope validation and reconciliation completion share one transaction. Reconciliation cannot cancel jobs allocated after its own record. A PR-scoped reconciliation can cancel only the recorded base and head snapshot. This phase includes no worker loop, checkout, AI execution, or publication.
+
+### Database and verification
+
+Use PostgreSQL 17 or later. Keep `GITHUB_ENABLED=false`, `GITHUB_RUNTIME_MODE=disabled`, and `GITHUB_PUBLISH_MODE=dry_run`. Supply `DATABASE_URL` from a secret source. From `backend`, apply the checked-in migrations with `python -m app.services.github.migrations` using a migration role. The runner records migration checksums and serializes concurrent migrations. Use a separate runtime role with schema usage and the necessary SELECT, INSERT, and UPDATE permissions on the three intake tables. The runtime application does not migrate the database automatically. Each process admits up to four concurrent database connections and waits up to two seconds for a slot. Operations close their connections after commit or rollback without reusing sessions.
+
+For real PostgreSQL verification, pass `TEST_DATABASE_URL` only to the test process and run `python -m pytest -m postgres -rs`. The suite requires the dedicated `agentic_code_review_test` database at `127.0.0.1:55432`. Use a dedicated non-superuser test role that can create and drop its own isolated test schemas in that database. The tests skip when `TEST_DATABASE_URL` is unset and fail when a supplied database cannot be verified. Never use a production or development database for this suite.
+
 ## Phase 2 — Semantic Repository Understanding
 
 ### Segment 1: Tree-sitter Foundation
