@@ -10,6 +10,7 @@ from app.agents.state import ReviewWorkflowState
 from app.schemas.prepared_review import MAX_SOURCE_BYTES, PreparedCoverage, PreparedReviewInput
 from app.schemas.repository import ChangeType
 from app.services.code_analyzer import CodeAnalyzerService
+from app.services.git_environment import isolated_git_environment
 from app.services.repository_analyzer import RepositoryAnalyzerService
 
 
@@ -108,13 +109,10 @@ def parse_patch(
 
 
 def _git(root: Path, *args: str, data: bytes | None = None) -> bytes:
-    env = {key: value for key, value in os.environ.items() if not key.upper().startswith("GIT_")}
-    env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_TERMINAL_PROMPT="0",
-               GIT_NO_LAZY_FETCH="1")
     try:
         process = subprocess.run(
             ["git", "--no-replace-objects", "--no-optional-locks", "--literal-pathspecs", *args],
-            cwd=root, env=env, input=data, capture_output=True, timeout=10, check=True,
+            cwd=root, env=isolated_git_environment(), input=data, capture_output=True, timeout=10, check=True,
         )
         return process.stdout
     except (OSError, subprocess.SubprocessError):
@@ -250,6 +248,8 @@ def prepare_static_state(review: PreparedReviewInput) -> tuple[ReviewWorkflowSta
         path = change.path
         if change.patch_status != "available":
             limitations[change.patch_status + "_patch"].append(path)
+        if change.github_patch_status not in {None, "matched"}:
+            limitations["github_patch_" + change.github_patch_status].append(path)
         if change.change_type == ChangeType.DELETED:
             limitations["deleted_files"].append(path)
         elif path not in sources:
@@ -291,6 +291,7 @@ def prepare_static_state(review: PreparedReviewInput) -> tuple[ReviewWorkflowSta
         snapshot=review.snapshot, files_analyzed=sorted(analyses),
         source_sha256={item.path: item.sha256 for item in review.manifest if item.path in analyses},
         limitations=dict(limitations),
+        snapshot_limitations=review.snapshot_limitations,
     )
     return {
         "review_request": review.review_request,
@@ -305,5 +306,6 @@ def prepare_static_state(review: PreparedReviewInput) -> tuple[ReviewWorkflowSta
             "total_additions": sum(change.additions for change in review.changes),
             "total_deletions": sum(change.deletions for change in review.changes),
             "limitations": dict(limitations),
+            "snapshot_limitations": list(review.snapshot_limitations),
         },
     }, coverage

@@ -51,6 +51,8 @@ def build_context_summary(state: ReviewWorkflowState) -> Optional[Dict[str, Any]
         summary["patches"] = patches
     if "limitations" in diff:
         summary["coverage_limitations"] = {reason: len(paths) for reason, paths in diff["limitations"].items()}
+    if diff.get("snapshot_limitations"):
+        summary["snapshot_limitations"] = diff["snapshot_limitations"]
     return summary
 
 

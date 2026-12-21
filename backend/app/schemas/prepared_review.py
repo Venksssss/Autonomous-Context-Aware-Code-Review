@@ -11,6 +11,7 @@ from app.services.repository_paths import repository_relative_path
 MAX_SNAPSHOT_FILES = 128
 MAX_SOURCE_BYTES = 256 * 1024
 MAX_PATCH_BYTES = 64 * 1024
+SnapshotLimitation = Literal["context_manifest_truncated", "github_file_list_unavailable"]
 
 
 class SnapshotIdentity(BaseModel):
@@ -46,6 +47,7 @@ class PreparedChangedFile(BaseModel):
     additions: Annotated[int, Field(ge=0, le=2**31 - 1)] = 0
     deletions: Annotated[int, Field(ge=0, le=2**31 - 1)] = 0
     patch_status: Literal["available", "missing", "binary"]
+    github_patch_status: Literal["matched", "missing", "mismatch", "unavailable"] | None = None
     patch: Annotated[str, StringConstraints(min_length=1, max_length=MAX_PATCH_BYTES)] | None = None
 
     @model_validator(mode="after")
@@ -74,6 +76,7 @@ class PreparedReviewInput(BaseModel):
     manifest: Annotated[tuple[SnapshotFile, ...], Field(max_length=MAX_SNAPSHOT_FILES)]
     changes: Annotated[tuple[PreparedChangedFile, ...], Field(max_length=MAX_SNAPSHOT_FILES)]
     runtime_policy: Literal["disabled"] = "disabled"
+    snapshot_limitations: tuple[SnapshotLimitation, ...] = ()
 
     @model_validator(mode="after")
     def validate_paths(self) -> Self:
@@ -91,3 +94,4 @@ class PreparedCoverage(BaseModel):
     files_analyzed: list[str]
     source_sha256: dict[str, str]
     limitations: dict[str, list[str]]
+    snapshot_limitations: tuple[SnapshotLimitation, ...] = ()

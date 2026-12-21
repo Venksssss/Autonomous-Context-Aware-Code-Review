@@ -4,7 +4,7 @@ from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from app.config import Settings
 from app.schemas.github import InstallationRepositories, PullRequestDetails, PullRequestFile, Repository
-from app.services.github.auth import GitHubAppAuth
+from app.services.github.auth import GitHubAppAuth, InstallationToken
 from app.services.github.http import GitHubError, GitHubHTTP
 
 
@@ -47,6 +47,10 @@ class GitHubClient:
         allowed = self._parse(InstallationRepositories, body)
         if has_next or allowed.total_count != 1 or [repo.id for repo in allowed.repositories] != [repository_id]:
             raise GitHubError("repository_not_authorized")
+
+    def snapshot_token(self, installation_id: int, repository_id: int) -> InstallationToken:
+        self.authorize_repository(installation_id, repository_id)
+        return self._auth.get_installation_token(installation_id, repository_id)
 
     def get_repository(self, installation_id: int, repository_id: int) -> Repository:
         self.authorize_repository(installation_id, repository_id)

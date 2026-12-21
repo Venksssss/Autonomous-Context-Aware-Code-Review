@@ -173,6 +173,14 @@ The internal `ReviewWorkflowService.run_prepared()` entry point accepts a manage
 
 The existing graph runs with runtime policy `disabled`. Only verified Python head-side changes can anchor findings. Source excerpts come from the verified blobs. The prepared result carries its snapshot, analyzed-file digests, and coverage limitations. Missing patches, unsupported languages, binary files, and deleted files can appear in coverage without creating inline finding coordinates. Existing trusted-local HTTP routes still use the local review entry point. GitHub snapshot acquisition, background workers, publication, and remote execution remain separate phases.
 
+## Phase 5.3B — Authorized immutable snapshot acquisition
+
+The internal snapshot service checks the current GitHub App installation and verifies an open, non-draft pull request at the exact expected base and head SHAs before and after acquisition. It accepts same-repository public PRs. Git fetch uses only the verified GitHub repository name, fixed HTTPS origin, exact SHAs, and a repository-scoped token passed in the fetch process environment. Redirects, credential helpers, hooks, submodules, and worktree checkout are disabled.
+
+The workspace holds a detached Git HEAD and pinned objects. The service computes a merge-base diff and a digest manifest from committed Python blobs, then compares available GitHub patches against the local diff. Missing, capped, or mismatched GitHub patches are coverage limitations. The local pinned diff remains authoritative for static analysis. No working-tree source is materialized in this phase.
+
+Acquisition uses a 128-commit fetch depth, a 35-second fetch deadline, a 90-second workspace deadline, bounded command output, and a monitored 64 MiB workspace budget. The disk monitor checks periodically and aborts on excess. It does not impose a filesystem quota. A shallow fetch with no verifiable merge base fails closed. The owned temporary workspace is removed when its context exits. Fixture tests cover the authorization and acquisition boundaries. Live GitHub reads and token exchange require approved credentials and were not exercised.
+
 ## Phase 2 — Semantic Repository Understanding
 
 ### Segment 1: Tree-sitter Foundation
